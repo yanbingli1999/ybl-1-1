@@ -13,6 +13,8 @@ export interface Disease {
   correctAction: ActionType
   medicineId: string | null
   accidentType: AccidentType
+  infectious: boolean
+  baseInfectionChance: number
 }
 
 export interface Medicine {
@@ -45,8 +47,13 @@ export interface PetCase {
   diseaseId: string
   symptomIds: string[]
   urgency: 'low' | 'medium' | 'high'
-  status: 'waiting' | 'diagnosing' | 'treating' | 'cured' | 'accident'
+  status: 'waiting' | 'diagnosing' | 'treating' | 'cured' | 'accident' | 'isolated'
   examined: boolean
+  infectious: boolean
+  latencyRounds: number
+  infectionChance: number
+  isIsolated: boolean
+  isHighRisk: boolean
 }
 
 export interface Player {
@@ -56,6 +63,7 @@ export interface Player {
   cured: number
   misdiagnosed: number
   totalIncome: number
+  reputation: number
 }
 
 export type ActionType = 'examine' | 'medicate' | 'inject' | 'feed' | 'isolate'
@@ -87,12 +95,12 @@ export const breeds: Breed[] = [
 ]
 
 export const diseases: Disease[] = [
-  { id: 'split_pox', name: '分裂痘', description: '宠物身上出现分裂斑点', correctAction: 'inject', medicineId: 'stabilizer', accidentType: 'split' },
-  { id: 'float_fever', name: '飘浮热', description: '宠物不受控制向上飘浮', correctAction: 'medicate', medicineId: 'gravity_pill', accidentType: 'float' },
-  { id: 'chomp_bite', name: '噬咬狂', description: '宠物疯狂咬周围一切', correctAction: 'isolate', medicineId: null, accidentType: 'bite' },
-  { id: 'hunger_storm', name: '饥饿风暴', description: '宠物极度饥饿产生能量风暴', correctAction: 'feed', medicineId: 'cosmic_kibble', accidentType: 'float' },
-  { id: 'crystal_cough', name: '晶体咳', description: '咳出小晶体碎片', correctAction: 'medicate', medicineId: 'soft_syrup', accidentType: 'split' },
-  { id: 'shadow_rust', name: '暗影锈', description: '身体逐渐腐蚀生锈', correctAction: 'inject', medicineId: 'shine_serum', accidentType: 'bite' },
+  { id: 'split_pox', name: '分裂痘', description: '宠物身上出现分裂斑点', correctAction: 'inject', medicineId: 'stabilizer', accidentType: 'split', infectious: true, baseInfectionChance: 0.35 },
+  { id: 'float_fever', name: '飘浮热', description: '宠物不受控制向上飘浮', correctAction: 'medicate', medicineId: 'gravity_pill', accidentType: 'float', infectious: true, baseInfectionChance: 0.25 },
+  { id: 'chomp_bite', name: '噬咬狂', description: '宠物疯狂咬周围一切', correctAction: 'isolate', medicineId: null, accidentType: 'bite', infectious: true, baseInfectionChance: 0.45 },
+  { id: 'hunger_storm', name: '饥饿风暴', description: '宠物极度饥饿产生能量风暴', correctAction: 'feed', medicineId: 'cosmic_kibble', accidentType: 'float', infectious: false, baseInfectionChance: 0 },
+  { id: 'crystal_cough', name: '晶体咳', description: '咳出小晶体碎片', correctAction: 'medicate', medicineId: 'soft_syrup', accidentType: 'split', infectious: true, baseInfectionChance: 0.3 },
+  { id: 'shadow_rust', name: '暗影锈', description: '身体逐渐腐蚀生锈', correctAction: 'inject', medicineId: 'shine_serum', accidentType: 'bite', infectious: true, baseInfectionChance: 0.4 },
 ]
 
 export const medicines: Medicine[] = [
@@ -110,6 +118,9 @@ export const symptoms: Symptom[] = [
   { id: 'empty_stomach', name: '胃部空虚', description: '能量场剧烈波动', vitals: '饥饿指数: 99.7%' },
   { id: 'crystal_sputum', name: '晶体痰', description: '咳出小型晶体碎片', vitals: '硬度: 莫氏8.5' },
   { id: 'rust_patches', name: '锈斑', description: '身体表面出现腐蚀锈斑', vitals: '腐蚀速率: 3mm/h' },
+  { id: 'contagious_glow', name: '传染荧光', description: '身体散发异常荧光，疑似高传染风险', vitals: '病毒载量: 极高' },
+  { id: 'mutation_sign', name: '变异体征', description: '出现不明原因的额外症状体征', vitals: '基因稳定性: 下降中' },
+  { id: 'panic_aura', name: '恐慌气场', description: '周围生物表现出不安情绪', vitals: '情绪波动: 危险级' },
 ]
 
 export const initialEquipment: Equipment[] = [
@@ -167,10 +178,15 @@ export function generatePetCase(): PetCase {
   const urgency = urgencyLevels[Math.floor(Math.random() * urgencyLevels.length)]
   const symptomIds = getSymptomsForDisease(disease.id)
   const extraSymptoms = symptoms
-    .filter(s => !symptomIds.includes(s.id))
+    .filter(s => !symptomIds.includes(s.id) && s.id !== 'contagious_glow' && s.id !== 'mutation_sign' && s.id !== 'panic_aura')
     .sort(() => Math.random() - 0.5)
     .slice(0, Math.floor(Math.random() * 2))
     .map(s => s.id)
+
+  const isInfectious = disease.infectious
+  const latencyRounds = isInfectious ? Math.floor(Math.random() * 3) + 1 : 0
+  const infectionChance = isInfectious ? disease.baseInfectionChance + (urgency === 'high' ? 0.15 : urgency === 'medium' ? 0.05 : 0) : 0
+  const isHighRisk = isInfectious && (urgency === 'high' || (urgency === 'medium' && infectionChance > 0.3))
 
   return {
     id: `case_${Date.now()}_${caseCounter}`,
@@ -181,6 +197,11 @@ export function generatePetCase(): PetCase {
     urgency,
     status: 'waiting',
     examined: false,
+    infectious: isInfectious,
+    latencyRounds,
+    infectionChance,
+    isIsolated: false,
+    isHighRisk,
   }
 }
 
@@ -200,6 +221,11 @@ export function generateTestCases(): PetCase[] {
       urgency: 'medium',
       status: 'waiting',
       examined: false,
+      infectious: false,
+      latencyRounds: 0,
+      infectionChance: 0,
+      isIsolated: false,
+      isHighRisk: false,
     },
     {
       id: `test_float_${Date.now()}_${caseCounter - 2}`,
@@ -207,9 +233,14 @@ export function generateTestCases(): PetCase[] {
       breedId: 'flame',
       diseaseId: 'float_fever',
       symptomIds: ['rising_body'],
-      urgency: 'medium',
+      urgency: 'high',
       status: 'waiting',
       examined: false,
+      infectious: true,
+      latencyRounds: 1,
+      infectionChance: 0.4,
+      isIsolated: false,
+      isHighRisk: true,
     },
     {
       id: `test_shadow_${Date.now()}_${caseCounter - 1}`,
@@ -217,9 +248,14 @@ export function generateTestCases(): PetCase[] {
       breedId: 'shadow',
       diseaseId: 'shadow_rust',
       symptomIds: ['rust_patches'],
-      urgency: 'medium',
+      urgency: 'high',
       status: 'waiting',
       examined: false,
+      infectious: true,
+      latencyRounds: 2,
+      infectionChance: 0.55,
+      isIsolated: false,
+      isHighRisk: true,
     },
     {
       id: `test_chomp_${Date.now()}_${caseCounter}`,
@@ -227,9 +263,20 @@ export function generateTestCases(): PetCase[] {
       breedId: 'tentacle',
       diseaseId: 'chomp_bite',
       symptomIds: ['gnashing'],
-      urgency: 'medium',
+      urgency: 'high',
       status: 'waiting',
       examined: false,
+      infectious: true,
+      latencyRounds: 0,
+      infectionChance: 0.6,
+      isIsolated: false,
+      isHighRisk: true,
     },
   ]
+}
+
+export const spreadSymptoms: string[] = ['contagious_glow', 'mutation_sign', 'panic_aura']
+
+export function getRandomSpreadSymptom(): string {
+  return spreadSymptoms[Math.floor(Math.random() * spreadSymptoms.length)]
 }

@@ -1,11 +1,26 @@
 import { useGameStore } from '@/store/useGameStore'
-import { Star, TrendingUp, AlertTriangle, Heart, RotateCcw } from 'lucide-react'
+import { Star, TrendingUp, AlertTriangle, Heart, RotateCcw, Award } from 'lucide-react'
 
 export default function PlayerProgress() {
   const player = useGameStore(s => s.player)
   const resetGame = useGameStore(s => s.resetGame)
 
   const expPercent = (player.exp / 100) * 100
+  const repPercent = player.reputation
+
+  function getReputationColor() {
+    if (repPercent >= 70) return 'from-green-600 to-green-400'
+    if (repPercent >= 40) return 'from-yellow-600 to-yellow-400'
+    return 'from-red-600 to-red-400'
+  }
+
+  function getReputationLabel() {
+    if (repPercent >= 80) return '传奇兽医'
+    if (repPercent >= 60) return '资深医师'
+    if (repPercent >= 40) return '普通医师'
+    if (repPercent >= 20) return '实习医师'
+    return '新手医师'
+  }
 
   return (
     <div className="space-y-3">
@@ -39,6 +54,33 @@ export default function PlayerProgress() {
           <span className="text-lg">⬡</span>
           <span className="font-display text-xl text-cyan-300 coin-display">{player.coins}</span>
           <span className="text-xs text-gray-500">星币</span>
+        </div>
+
+        <div className="mb-3 p-2 rounded-lg bg-gray-900/40 border border-gray-700/20">
+          <div className="flex items-center justify-between mb-1.5">
+            <div className="flex items-center gap-1">
+              <Award className="w-3 h-3 text-purple-400" />
+              <span className="text-[10px] text-gray-400">诊所声誉</span>
+            </div>
+            <span className={`text-[10px] font-medium ${
+              repPercent >= 70 ? 'text-green-400' :
+              repPercent >= 40 ? 'text-yellow-400' : 'text-red-400'
+            }`}>
+              {getReputationLabel()}
+            </span>
+          </div>
+          <div className="flex items-center gap-2">
+            <div className="flex-1 h-2 bg-gray-700 rounded-full overflow-hidden">
+              <div
+                className={`h-full bg-gradient-to-r ${getReputationColor()} rounded-full transition-all duration-500`}
+                style={{ width: `${repPercent}%` }}
+              />
+            </div>
+            <span className="text-[10px] text-gray-400 font-mono w-8 text-right">{player.reputation}</span>
+          </div>
+          <p className="text-[9px] text-gray-600 mt-1">
+            未隔离高风险病例每回合扣声誉，治愈传染病加声誉
+          </p>
         </div>
 
         <div className="grid grid-cols-2 gap-2">

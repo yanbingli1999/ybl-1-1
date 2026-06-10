@@ -1,5 +1,5 @@
 import { useGameStore } from '@/store/useGameStore'
-import { getBreed, getSymptom, getDisease, getSymptomsForDisease } from '@/data/gameData'
+import { getBreed, getSymptom, getDisease, getSymptomsForDisease, spreadSymptoms } from '@/data/gameData'
 import { Activity, Scan } from 'lucide-react'
 
 export default function SymptomCard() {
@@ -62,7 +62,12 @@ export default function SymptomCard() {
                 <span className="text-sm text-gray-200 font-medium">
                   {symptom!.name}
                 </span>
-                {!activeCase.examined && !diseaseSymptomIds.includes(symptom!.id) && (
+                {spreadSymptoms.includes(symptom!.id) && (
+                  <span className="text-[9px] text-purple-400 bg-purple-900/40 border border-purple-700/40 px-1.5 py-0.5 rounded">
+                    🦠 扩散
+                  </span>
+                )}
+                {!activeCase.examined && !diseaseSymptomIds.includes(symptom!.id) && !spreadSymptoms.includes(symptom!.id) && (
                   <span className="text-[9px] text-gray-600 bg-gray-800 px-1.5 py-0.5 rounded">
                     干扰项
                   </span>

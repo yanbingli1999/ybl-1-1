@@ -13,7 +13,18 @@ import {
   generateTestCases,
   getDisease,
   getMedicine,
+  getRandomSpreadSymptom,
 } from '@/data/gameData'
+
+export interface ContagionEvent {
+  id: string
+  round: number
+  type: 'spread' | 'new_symptom' | 'reputation_loss' | 'cured' | 'isolate'
+  caseId: string
+  petName: string
+  message: string
+  timestamp: number
+}
 
 interface GameState {
   cases: PetCase[]
@@ -27,6 +38,12 @@ interface GameState {
   selectedMedicineId: string | null
   showMedicineSelector: boolean
   pendingAction: 'medicate' | 'inject' | 'feed' | null
+
+  currentRound: number
+  dragCaseId: string | null
+  events: ContagionEvent[]
+  quarantineSlots: number
+  isQuarantineDay: boolean
 
   selectCase: (id: string) => void
   examine: () => void
@@ -43,6 +60,14 @@ interface GameState {
   generateNewCase: () => void
   loadTestCases: () => void
   resetGame: () => void
+
+  startDrag: (caseId: string) => void
+  endDrag: () => void
+  moveToIsolation: (caseId: string) => void
+  removeFromIsolation: (caseId: string) => void
+  advanceRound: () => void
+  addEvent: (event: Omit<ContagionEvent, 'id' | 'timestamp'>) => void
+  clearEvents: () => void
 }
 
 const initialPlayer: Player = {
@@ -52,9 +77,11 @@ const initialPlayer: Player = {
   cured: 0,
   misdiagnosed: 0,
   totalIncome: 0,
+  reputation: 100,
 }
 
 const expPerLevel = 100
+const MAX_QUARANTINE_SLOTS = 3
 
 function getCoinsForUrgency(urgency: PetCase['urgency']): number {
   switch (urgency) {
@@ -101,9 +128,166 @@ export const useGameStore = create<GameState>((set, get) => ({
   showMedicineSelector: false,
   pendingAction: null,
 
+  currentRound: 1,
+  dragCaseId: null,
+  events: [],
+  quarantineSlots: MAX_QUARANTINE_SLOTS,
+  isQuarantineDay: true,
+
+  addEvent: (event) => {
+    const newEvent: ContagionEvent = {
+      ...event,
+      id: `event_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`,
+      timestamp: Date.now(),
+    }
+    set({ events: [newEvent, ...get().events].slice(0, 30) })
+  },
+
+  clearEvents: () => set({ events: [] }),
+
+  startDrag: (caseId: string) => set({ dragCaseId: caseId }),
+  endDrag: () => set({ dragCaseId: null }),
+
+  moveToIsolation: (caseId: string) => {
+    const state = get()
+    const isolatedCount = state.cases.filter(c => c.isIsolated).length
+    if (isolatedCount >= state.quarantineSlots) return
+
+    const targetCase = state.cases.find(c => c.id === caseId)
+    if (!targetCase || targetCase.status === 'cured' || targetCase.status === 'accident') return
+
+    const updatedCases = state.cases.map(c =>
+      c.id === caseId ? { ...c, isIsolated: true, status: 'isolated' as const } : c
+    )
+
+    set({
+      cases: updatedCases,
+      activeCaseId: state.activeCaseId === caseId ? null : state.activeCaseId,
+      dragCaseId: null,
+    })
+
+    get().addEvent({
+      round: state.currentRound,
+      type: 'isolate',
+      caseId,
+      petName: targetCase.petName,
+      message: `${targetCase.petName} 已移入隔离舱`,
+    })
+  },
+
+  removeFromIsolation: (caseId: string) => {
+    const state = get()
+    const updatedCases = state.cases.map(c =>
+      c.id === caseId ? { ...c, isIsolated: false, status: 'waiting' as const } : c
+    )
+    set({ cases: updatedCases })
+  },
+
+  advanceRound: () => {
+    const state = get()
+    const newRound = state.currentRound + 1
+    let reputationLoss = 0
+    const eventsToAdd: Omit<ContagionEvent, 'id' | 'timestamp'>[] = []
+    let updatedCases = [...state.cases]
+
+    const activeInfectious = updatedCases.filter(c =>
+      c.infectious && !c.isIsolated && c.status !== 'cured' && c.status !== 'accident'
+    )
+
+    const waitingCases = updatedCases.filter(c =>
+      !c.isIsolated && c.status !== 'cured' && c.status !== 'accident'
+    )
+
+    for (const source of activeInfectious) {
+      if (source.latencyRounds > 0) {
+        updatedCases = updatedCases.map(c =>
+          c.id === source.id ? { ...c, latencyRounds: c.latencyRounds - 1 } : c
+        )
+        continue
+      }
+
+      if (source.isHighRisk) {
+        reputationLoss += 5
+        eventsToAdd.push({
+          round: newRound,
+          type: 'reputation_loss',
+          caseId: source.id,
+          petName: source.petName,
+          message: `高风险病例 ${source.petName} 未隔离！声誉 -5`,
+        })
+      }
+
+      for (const target of waitingCases) {
+        if (target.id === source.id) continue
+        if (target.infectious) continue
+
+        const roll = Math.random()
+        if (roll < source.infectionChance) {
+          const spreadSymptom = getRandomSpreadSymptom()
+          const existingSymptoms = target.symptomIds
+          const hasSymptom = existingSymptoms.includes(spreadSymptom)
+
+          if (!hasSymptom) {
+            updatedCases = updatedCases.map(c => {
+              if (c.id === target.id) {
+                const newSymptoms = [...c.symptomIds, spreadSymptom]
+                const newHighRisk = c.urgency === 'high' || (c.urgency === 'medium' && newSymptoms.length > 2)
+                eventsToAdd.push({
+                  round: newRound,
+                  type: 'new_symptom',
+                  caseId: target.id,
+                  petName: target.petName,
+                  message: `${source.petName} 传染了 ${target.petName}！新增症状`,
+                })
+                return {
+                  ...c,
+                  symptomIds: newSymptoms,
+                  infectious: true,
+                  infectionChance: Math.min(0.7, source.infectionChance * 0.8),
+                  latencyRounds: 1,
+                  isHighRisk: newHighRisk,
+                }
+              }
+              return c
+            })
+          }
+        }
+      }
+    }
+
+    if (Math.random() < 0.4) {
+      const newCase = generatePetCase()
+      updatedCases.push(newCase)
+      eventsToAdd.push({
+        round: newRound,
+        type: 'spread',
+        caseId: newCase.id,
+        petName: newCase.petName,
+        message: `新病例 ${newCase.petName} 到达诊所！`,
+      })
+    }
+
+    const newPlayer = {
+      ...state.player,
+      reputation: Math.max(0, Math.min(100, state.player.reputation - reputationLoss)),
+    }
+
+    set({
+      cases: updatedCases,
+      currentRound: newRound,
+      player: newPlayer,
+    })
+
+    for (const evt of eventsToAdd) {
+      get().addEvent(evt)
+    }
+  },
+
   selectCase: (id: string) => {
     const state = get()
     if (state.gamePhase === 'accident' || state.gamePhase === 'result') return
+    const targetCase = state.cases.find(c => c.id === id)
+    if (!targetCase || targetCase.isIsolated) return
     set({
       activeCaseId: id,
       gamePhase: 'diagnosing',
@@ -145,7 +329,11 @@ export const useGameStore = create<GameState>((set, get) => ({
   },
 
   isolate: () => {
-    get().performTreatment('isolate')
+    const state = get()
+    const activeCase = state.cases.find(c => c.id === state.activeCaseId)
+    if (!activeCase) return
+    get().moveToIsolation(activeCase.id)
+    set({ gamePhase: 'idle', activeCaseId: null })
   },
 
   selectMedicine: (id: string) => {
@@ -218,6 +406,7 @@ export const useGameStore = create<GameState>((set, get) => ({
     if (isCorrect) {
       const coinsEarned = getCoinsForUrgency(activeCase.urgency)
       const expGain = activeCase.urgency === 'high' ? 30 : activeCase.urgency === 'medium' ? 20 : 10
+      const reputationGain = activeCase.isHighRisk ? 10 : activeCase.infectious ? 5 : 2
       const netCoins = coinsEarned - medicineCost
       const newExp = state.player.exp + expGain
       const levelUp = newExp >= expPerLevel
@@ -225,7 +414,7 @@ export const useGameStore = create<GameState>((set, get) => ({
       const newExpAfterLevel = levelUp ? newExp - expPerLevel : newExp
 
       const updatedCases = state.cases.map(c =>
-        c.id === activeCase.id ? { ...c, status: 'cured' as const } : c
+        c.id === activeCase.id ? { ...c, status: 'cured' as const, isIsolated: false } : c
       )
 
       const itemType = action === 'feed' ? '食物' : action === 'inject' ? '注射剂' : '药品'
@@ -258,12 +447,21 @@ export const useGameStore = create<GameState>((set, get) => ({
           exp: newExpAfterLevel,
           cured: state.player.cured + 1,
           totalIncome: state.player.totalIncome + coinsEarned,
+          reputation: Math.min(100, state.player.reputation + reputationGain),
         },
         gamePhase: 'result',
         diagnosisResult: result,
         showMedicineSelector: false,
         selectedMedicineId: null,
         pendingAction: null,
+      })
+
+      get().addEvent({
+        round: state.currentRound,
+        type: 'cured',
+        caseId: activeCase.id,
+        petName: activeCase.petName,
+        message: `${activeCase.petName} 治愈成功！声誉 +${reputationGain}`,
       })
     } else {
       const penalty = getPenaltyForAccident(activeCase.urgency)
@@ -317,6 +515,7 @@ export const useGameStore = create<GameState>((set, get) => ({
           ...state.player,
           coins: Math.max(0, state.player.coins - totalDeduction),
           misdiagnosed: state.player.misdiagnosed + 1,
+          reputation: Math.max(0, state.player.reputation - 3),
         },
         gamePhase: 'accident',
         accidentType: disease.accidentType,
@@ -380,6 +579,13 @@ export const useGameStore = create<GameState>((set, get) => ({
     const state = get()
     const newCase = generatePetCase()
     set({ cases: [...state.cases, newCase] })
+    get().addEvent({
+      round: state.currentRound,
+      type: 'spread',
+      caseId: newCase.id,
+      petName: newCase.petName,
+      message: `新病例 ${newCase.petName} 到达诊所！`,
+    })
   },
 
   loadTestCases: () => {
@@ -392,6 +598,9 @@ export const useGameStore = create<GameState>((set, get) => ({
       showMedicineSelector: false,
       selectedMedicineId: null,
       pendingAction: null,
+      currentRound: 1,
+      events: [],
+      player: { ...initialPlayer },
     })
   },
 
@@ -414,6 +623,9 @@ export const useGameStore = create<GameState>((set, get) => ({
       showMedicineSelector: false,
       selectedMedicineId: null,
       pendingAction: null,
+      currentRound: 1,
+      dragCaseId: null,
+      events: [],
     })
   },
 }))

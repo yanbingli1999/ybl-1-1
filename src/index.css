@@ -230,3 +230,60 @@ body {
   96% { opacity: 0.5; }
   97% { opacity: 1; }
 }
+
+@keyframes pulse-slow {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.7; }
+}
+
+.animate-pulse-slow {
+  animation: pulse-slow 2s ease-in-out infinite;
+}
+
+@keyframes infection-pulse {
+  0%, 100% { transform: scale(1); box-shadow: 0 0 0 0 rgba(255, 51, 102, 0.4); }
+  50% { transform: scale(1.1); box-shadow: 0 0 8px 4px rgba(255, 51, 102, 0.2); }
+}
+
+.infection-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, #ff3366, #ff6b35);
+  color: white;
+  animation: infection-pulse 1.5s ease-in-out infinite;
+}
+
+@keyframes quarantine-glow {
+  0%, 100% { box-shadow: 0 0 4px 1px rgba(168, 85, 247, 0.3); }
+  50% { box-shadow: 0 0 12px 3px rgba(168, 85, 247, 0.6); }
+}
+
+.quarantine-glow {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 8px;
+  background: rgba(168, 85, 247, 0.15);
+  border: 1px solid rgba(168, 85, 247, 0.3);
+  animation: quarantine-glow 2s ease-in-out infinite;
+}
+
+@keyframes event-log-in {
+  0% { opacity: 0; transform: translateX(-8px); }
+  100% { opacity: 1; transform: translateX(0); }
+}
+
+.event-log-item {
+  animation: event-log-in 0.3s ease-out;
+}
+
+@keyframes reputation-bar-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.8; }
+}
